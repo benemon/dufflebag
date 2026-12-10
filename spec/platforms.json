@@ -1,10 +1,10 @@
 {
   "source": "https://releases.hashicorp.com/index.json",
-  "generated_at": "2026-10-11T16:48:00Z",
+  "generated_at": "2026-12-10T11:03:21Z",
   "products": [
     {
       "product": "packer-plugin-amazon",
-      "version": "1.8.3",
+      "version": "1.8.4",
       "platforms": [
         "darwin_amd64",
         "darwin_arm64",
@@ -52,7 +52,7 @@
     },
     {
       "product": "packer-plugin-azure",
-      "version": "2.6.4",
+      "version": "2.6.5",
       "platforms": [
         "darwin_amd64",
         "darwin_arm64",
@@ -76,7 +76,7 @@
     },
     {
       "product": "packer-plugin-docker",
-      "version": "1.1.4",
+      "version": "1.1.5",
       "platforms": [
         "darwin_amd64",
         "darwin_arm64",
@@ -101,7 +101,7 @@
     },
     {
       "product": "packer-plugin-googlecompute",
-      "version": "1.2.7",
+      "version": "1.2.9",
       "platforms": [
         "darwin_amd64",
         "darwin_arm64",
@@ -125,7 +125,7 @@
     },
     {
       "product": "packer-plugin-kubevirt",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "platforms": [
         "darwin_amd64",
         "darwin_arm64",
@@ -149,7 +149,7 @@
     },
     {
       "product": "packer-plugin-qemu",
-      "version": "1.1.7",
+      "version": "1.1.8",
       "platforms": [
         "darwin_amd64",
         "darwin_arm64",
@@ -198,7 +198,7 @@
     },
     {
       "product": "packer-plugin-virtualbox",
-      "version": "1.1.5",
+      "version": "1.1.6",
       "platforms": [
         "darwin_amd64",
         "darwin_arm64",

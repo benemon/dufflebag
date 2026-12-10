@@ -3,7 +3,7 @@
 package plugin
 
 // PlatformsSnapshotDate is when spec/platforms.json was last fetched.
-const PlatformsSnapshotDate = "2026-10-11T16:48:00Z"
+const PlatformsSnapshotDate = "2026-12-10T11:03:21Z"
 
 // Platforms are the OS_ARCH pairs HashiCorp built its newest stable Packer
 // plugin releases for, as spec/platforms.json records them.
