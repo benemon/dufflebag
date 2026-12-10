@@ -56,7 +56,7 @@ jobs:
           # a depth-1 checkout can leave it nothing to describe against.
           fetch-depth: 0
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: true
@@ -135,7 +135,7 @@ jobs:
           subject-digest: ${{ steps.digest.outputs.digest }}
       - name: Install cosign
         if: ${{ !contains(github.ref_name, '-rc') }}
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       # Keyless signature over the release image digest (the same digest the
       # provenance attestation binds to). Verify with:
       #   cosign verify quay.io/benjamin_holmes/dufflebag:<tag> \
