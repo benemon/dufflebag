@@ -1,0 +1,39 @@
+# A disposable Nomad node, the counterpart to the KIND node image: a dev agent
+# and the Podman driver in one privileged container.
+FROM hashicorp/nomad:2.1.1 AS nomad
+
+FROM alpine:3.22 AS driver
+ARG TARGETARCH
+ARG DRIVER_VERSION=0.6.6
+RUN case "$TARGETARCH" in \
+		amd64) sum=3b897c0fc19f1d73480aaedb8bef71bbd612e3679bf2eecd3ef74991f058ad7a ;; \
+		arm64) sum=41426451ef2eea1dd01f812936ab9fc63c2eca6563dfbbf371fe3372602387c2 ;; \
+		*) echo "no Podman driver checksum for $TARGETARCH" >&2; exit 1 ;; \
+	esac; \
+	wget -qO /driver.zip "https://releases.hashicorp.com/nomad-driver-podman/${DRIVER_VERSION}/nomad-driver-podman_${DRIVER_VERSION}_linux_${TARGETARCH}.zip" && \
+	echo "$sum  /driver.zip" | sha256sum -c - && \
+	mkdir /plugins && unzip /driver.zip nomad-driver-podman -d /plugins
+
+# Podman 5, because Podman 6 publishes ports only through nftables expressions
+# that Docker Desktop's kernel lacks.
+FROM quay.io/podman/stable:v5.8.1
+RUN dnf -qy install iptables-nft && dnf clean all
+# The image's own settings disable cgroups, share the host network and mount
+# through FUSE. A Nomad client does none of that.
+COPY <<CONF /etc/containers/containers.conf
+[engine]
+cgroup_manager = "cgroupfs"
+events_logger = "file"
+[network]
+firewall_driver = "iptables"
+CONF
+COPY <<CONF /etc/containers/storage.conf
+[storage]
+driver = "overlay"
+runroot = "/run/containers/storage"
+graphroot = "/var/lib/containers/storage"
+CONF
+COPY --from=nomad /bin/nomad /usr/local/bin/nomad
+COPY --from=driver /plugins /opt/nomad/plugins
+COPY node-entrypoint.sh /node-entrypoint.sh
+ENTRYPOINT ["/node-entrypoint.sh"]
