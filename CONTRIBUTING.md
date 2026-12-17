@@ -112,13 +112,13 @@ they drift. The snapshot's diff in the release PR is the review.
 git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z
 ```
 
-The Helm chart and the Nomad job spec follow the release rather than leading
+The Helm chart and the Nomad job specs follow the release rather than leading
 it, because neither can reference an image tag that does not exist yet. After
 the release run is green:
 
 1. Set the new tag in `appVersion` in `deploy/helm/dufflebag/Chart.yaml`,
    `dufflebag.image.tag` in its `values.yaml`, and the `image` default in
-   `deploy/nomad/dufflebag.nomad.hcl`.
+   both job specs in `deploy/nomad/`.
 2. Regenerate the golden render with `HELM_UPDATE_GOLDEN=1 make helm-lint`.
 3. Run `make nomad-lint`.
 4. Merge.

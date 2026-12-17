@@ -71,10 +71,16 @@ image is rebuilt, and a node's cached copy must not trail them.
 
 ### Nomad
 
-The job spec in
 [`deploy/nomad/`](https://github.com/benemon/dufflebag/tree/main/deploy/nomad)
-runs one dufflebag replica with the Podman driver. You provide the PostgreSQL
-database, the S3 bucket and Vault. It needs:
+holds two job specs. Both run one dufflebag replica with the Podman driver and
+use the Vault that your Nomad cluster is integrated with.
+
+| Job spec | PostgreSQL and object storage |
+|---|---|
+| `dufflebag.nomad.hcl` | You provide the database and the S3 bucket |
+| `dufflebag-demo.nomad.hcl` | Runs both in the same job, for evaluation |
+
+`dufflebag.nomad.hcl` needs:
 
 - The [Podman task driver](https://developer.hashicorp.com/nomad/plugins/drivers/podman)
   on the client nodes. Nomad does not include it.
@@ -99,6 +105,38 @@ nomad job run \
 Nomad gets the Vault token and renews it while the job runs. If the token is
 revoked, Nomad replaces the allocation, and the instance is unavailable until
 the new one starts. The job serves HTTPS on port 8443 of the node it runs on.
+
+#### Self-contained demo
+
+`dufflebag-demo.nomad.hcl` adds PostgreSQL and Ceph object storage, and creates
+the bucket. It has the same needs as the other job, with these differences:
+
+- The Vault role, the transit key and the policy paths are named
+  `dufflebag-demo`.
+- The Nomad variable is `nomad/jobs/dufflebag-demo`, with the items
+  `database_password`, `s3_access_key`, `s3_secret_key`, `tls_cert`, `tls_key`
+  and `vault_ca`. Choose the password and the S3 keys yourself. The job creates
+  the accounts with them on first start, and changing them later has no effect
+  on the existing accounts.
+- Nomad 1.10 or later, for the
+  [dynamic host volume](https://developer.hashicorp.com/nomad/docs/architecture/storage/host-volumes)
+  that holds the data.
+
+Create the volume once, then run the job:
+
+```sh
+nomad volume create deploy/nomad/dufflebag-demo.volume.hcl
+nomad job run \
+  -var vault_addr=https://vault.example.com:8200 \
+  deploy/nomad/dufflebag-demo.nomad.hcl
+```
+
+Nomad chooses a node for the volume, and the job always runs there. To choose
+the node yourself, add a `constraint` block to the volume file. The data
+remains when the job stops, until you delete the volume. If PostgreSQL stops,
+Nomad replaces the whole allocation.
+
+The job serves on port 8443. Set `-var port` to use another.
 
 ### Docker or Podman
 
