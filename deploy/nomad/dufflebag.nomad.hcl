@@ -12,11 +12,6 @@ variable "vault_addr" {
   type = string
 }
 
-variable "vault_auth_mount" {
-  type    = string
-  default = "jwt-nomad"
-}
-
 variable "vault_role" {
   type    = string
   default = "dufflebag"
@@ -106,14 +101,9 @@ job "dufflebag" {
         security_opt = ["no-new-privileges"]
       }
 
-      # With a vault block, Nomad fails the allocation when it cannot renew the
-      # token. The server logs in again by itself.
-      identity {
-        name     = "vault"
-        aud      = ["vault.io"]
-        ttl      = "1h"
-        file     = true
-        filepath = "secrets/vault.jwt"
+      vault {
+        role      = var.vault_role
+        namespace = var.vault_namespace
       }
 
       env {
@@ -125,10 +115,6 @@ job "dufflebag" {
         DFBG_KEY_PROVIDER            = "vault"
         DFBG_VAULT_ADDR              = var.vault_addr
         DFBG_VAULT_CACERT            = "/local/vault-ca.pem"
-        DFBG_VAULT_AUTH_METHOD       = "jwt"
-        DFBG_VAULT_JWT_ROLE          = var.vault_role
-        DFBG_VAULT_JWT_MOUNT         = var.vault_auth_mount
-        DFBG_VAULT_JWT_FILE          = "/secrets/vault.jwt"
         DFBG_VAULT_TRANSIT_NAMESPACE = var.vault_namespace
         DFBG_VAULT_TRANSIT_MOUNT     = "transit"
         DFBG_VAULT_TRANSIT_KEY       = "dufflebag"

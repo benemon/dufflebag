@@ -19,5 +19,14 @@ client {
   cpu_total_compute = 4000
 }
 plugin "nomad-driver-podman" {}
+vault {
+  enabled               = true
+  address               = "$VAULT_ADDR"
+  jwt_auth_backend_path = "jwt-nomad"
+  default_identity {
+    aud = ["vault.io"]
+    ttl = "1h"
+  }
+}
 HCL
 exec nomad agent -dev -config=/etc/nomad.hcl

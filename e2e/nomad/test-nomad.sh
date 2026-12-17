@@ -85,10 +85,10 @@ docker build -f "$repo/e2e/nomad/Containerfile.node" -t "$node_image" "$repo/e2e
 
 progress "starting Nomad, Vault, PostgreSQL and Ceph"
 docker network create "$name" >/dev/null
-docker run -d --name "$name-node" --network "$name" --privileged --cgroupns=private \
-	-p 127.0.0.1::8443 "$node_image" >/dev/null
 docker run -d --name "$name-vault" --network "$name" \
 	-e VAULT_DEV_ROOT_TOKEN_ID="$vault_token" hashicorp/vault:2.0.3 >/dev/null
+docker run -d --name "$name-node" --network "$name" --privileged --cgroupns=private \
+	-e VAULT_ADDR="http://$name-vault:8200" -p 127.0.0.1::8443 "$node_image" >/dev/null
 docker run -d --name "$name-postgres" --network "$name" \
 	-e POSTGRES_PASSWORD="$database_password" postgres:17-alpine >/dev/null
 docker run -d --name "$name-s3" --network "$name" quay.io/benjamin_holmes/ceph-aio:v20 >/dev/null
@@ -115,8 +115,6 @@ docker cp "$repo/e2e/support/create-bucket.py" "$name-s3:/tmp/create-bucket.py" 
 docker exec "$name-s3" python3 /tmp/create-bucket.py "$s3_access_key" "$s3_secret_key" dufflebag
 
 progress "trusting Nomad's workload identities in Vault"
-# The 30-second maximum makes every login short-lived enough to outlast the
-# identity it was made with.
 vault secrets enable transit
 vault write -f transit/keys/dufflebag >/dev/null
 vault auth enable -path=jwt-nomad jwt
@@ -134,8 +132,7 @@ vault write auth/jwt-nomad/role/dufflebag - <<'ROLE'
   "bound_claims": {"nomad_job_id": "dufflebag", "nomad_task": "dufflebag"},
   "user_claim": "nomad_job_id",
   "token_policies": ["dufflebag"],
-  "token_ttl": "15s",
-  "token_max_ttl": "30s"
+  "token_period": "20s"
 }
 ROLE
 
@@ -156,15 +153,12 @@ print(json.dumps({"Items": {
 }}))
 PY
 nomad var put -in=json nomad/jobs/dufflebag - < "$work/variable.json" >/dev/null
-# Only the identity's lifetime differs from what ships, so it rotates in-test.
-sed 's/ttl  *= "1h"/ttl = "1m"/' "$repo/deploy/nomad/dufflebag.nomad.hcl" > "$work/dufflebag.nomad.hcl"
-grep -q 'ttl = "1m"' "$work/dufflebag.nomad.hcl" || fail "the job spec no longer sets a one-hour identity"
 nomad job run -detach \
 	-var image="$image" \
 	-var vault_addr="http://$(address_of vault):8200" \
 	-var object_storage_endpoint="http://$(address_of s3):8000" \
 	-var object_storage_bucket=dufflebag \
-	- < "$work/dufflebag.nomad.hcl"
+	- < "$repo/deploy/nomad/dufflebag.nomad.hcl"
 
 base="https://localhost:$(docker port "$name-node" 8443/tcp | head -1 | sed 's/.*://')"
 request() {
@@ -191,31 +185,34 @@ request -f -o "$work/health.json" "$base/sys/health" || fail "/sys/health is not
 [ "$(json_field "$work/health.json" object_storage)" = ok ] || fail "object storage is not ok"
 
 allocation() {
-	nomad job allocs -t '{{range .}}{{.ID}} {{.ClientStatus}} {{(index .TaskStates "dufflebag").Restarts}}{{println}}{{end}}' dufflebag
-}
-identity_login() {
-	vault write auth/jwt-nomad/login role=dufflebag jwt=- < "$work/first.jwt" >/dev/null 2>"$work/login.err"
+	nomad job allocs -t '{{range .}}{{if eq .ClientStatus "running"}}{{.ID}} {{(index .TaskStates "dufflebag").Restarts}}{{end}}{{end}}' dufflebag
 }
 before=$(allocation)
-docker exec "$name-node" find /tmp -path '*/dufflebag/secrets/vault.jwt' -exec cat {} + > "$work/first.jwt"
-[ -s "$work/first.jwt" ] || fail "Nomad wrote no identity file"
-identity_login || fail "Vault refused the identity Nomad wrote: $(cat "$work/login.err")"
+[ -n "$before" ] || fail "no allocation is running"
 
-progress "outliving the Vault token and the identity it was issued for"
-expired=
-for _ in $(seq 1 40); do
-	sleep 6
-	rewrap "while tokens expire"
-	if ! identity_login; then
-		expired=1
-		break
-	fi
+progress "outliving several token periods"
+for _ in $(seq 1 8); do
+	sleep 10
+	rewrap "while Nomad renews the token"
 done
-[ -n "$expired" ] || fail "the first identity never expired, so rotation was not exercised"
-grep -qi 'expired' "$work/login.err" || fail "Vault refused the first identity for another reason: $(cat "$work/login.err")"
-# Longer than token_max_ttl: the token in use now came from a rotated identity.
-sleep 35
-rewrap "with only a rotated identity"
 [ "$(allocation)" = "$before" ] || fail "the allocation changed: was $before, now $(allocation)"
 
-progress "PASS: the shipped spec deploys, logs in with its workload identity, and survives expiry without a restart"
+progress "revoking the token and waiting for Nomad to recover"
+revoked=
+for accessor in $(vault list -format=json auth/token/accessors | python3 -c 'import json,sys; print(*json.load(sys.stdin))'); do
+	vault token lookup -format=json -accessor "$accessor" > "$work/accessor.json" 2>/dev/null || continue
+	if [ "$(json_field "$work/accessor.json" data.path)" = auth/jwt-nomad/login ]; then
+		vault token revoke -accessor "$accessor" >/dev/null
+		revoked=1
+	fi
+done
+[ -n "$revoked" ] || fail "Vault holds no token issued through Nomad's workload identity"
+replaced() {
+	now=$(allocation)
+	[ -n "$now" ] && [ "$now" != "$before" ]
+}
+wait_for "Nomad to replace the allocation" replaced
+wait_for "dufflebag to serve again" request -f -o /dev/null "$base/sys/health"
+rewrap "after the token was replaced"
+
+progress "PASS: the shipped spec deploys, keeps its Vault token renewed, and recovers from a revoked one"

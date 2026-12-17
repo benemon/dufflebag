@@ -44,13 +44,6 @@ that file. The auth mount defaults to `approle` and can be changed with
 `DFBG_VAULT_APPROLE_MOUNT`. AppRole renews its Vault token and logs in again on
 the same lifecycle as Kubernetes authentication.
 
-`DFBG_VAULT_AUTH_METHOD=jwt` logs in to Vault's JWT auth method with a token
-that the platform writes to a file, such as a Nomad workload identity. It
-requires `DFBG_VAULT_JWT_ROLE` and `DFBG_VAULT_JWT_FILE`. The file is read at
-every login, so the platform can rotate it. The auth mount defaults to `jwt` and
-can be changed with `DFBG_VAULT_JWT_MOUNT`. The Vault token follows the same
-lifecycle as Kubernetes authentication.
-
 ::: warning
 The Vault SDK's native environment variables (`VAULT_ADDR`, `VAULT_TOKEN`, ...)
 remain honored for edge cases. dufflebag's `DFBG_VAULT_*` values take
@@ -61,7 +54,7 @@ for the native variables.
 
 `DFBG_VAULT_ADDR` identifies the Vault service. With no accepted address, the
 process refuses to start with a message naming `DFBG_VAULT_ADDR` rather than
-silently targeting the SDK's localhost default. Kubernetes, AppRole and JWT modes
+silently targeting the SDK's localhost default. Kubernetes and AppRole modes
 require `DFBG_VAULT_ADDR` or the native address escape hatch because dufflebag
 performs the login itself.
 
@@ -173,7 +166,7 @@ stops verifying. What changes at the boundary:
 | `DFBG_VAULT_TRANSIT_NAMESPACE` | - | Operating namespace governing transit operations |
 | `DFBG_VAULT_TRANSIT_MOUNT` | `transit` | Transit engine mount path |
 | `DFBG_VAULT_TRANSIT_KEY` | `dufflebag` | Transit key name; created on first use |
-| `DFBG_VAULT_AUTH_METHOD` | `token` | Vault authentication: `token` uses `DFBG_VAULT_TOKEN`. `kubernetes`, `approle` and `jwt` perform native login |
+| `DFBG_VAULT_AUTH_METHOD` | `token` | Vault authentication: `token` uses `DFBG_VAULT_TOKEN`. `kubernetes` and `approle` perform native login |
 | `DFBG_VAULT_AUTH_NAMESPACE` | - | Namespace for native login and token renewal; unset uses `DFBG_VAULT_TRANSIT_NAMESPACE`; invalid with `token` |
 | `DFBG_VAULT_K8S_ROLE` | - | Vault Kubernetes auth role; required when `DFBG_VAULT_AUTH_METHOD=kubernetes` |
 | `DFBG_VAULT_K8S_MOUNT` | `kubernetes` | Vault Kubernetes auth mount path |
@@ -181,9 +174,6 @@ stops verifying. What changes at the boundary:
 | `DFBG_VAULT_APPROLE_ROLE_ID` | - | Vault AppRole role ID; required when `DFBG_VAULT_AUTH_METHOD=approle` |
 | `DFBG_VAULT_APPROLE_SECRET_ID_FILE` | - | AppRole secret-id file; required for AppRole and read at every login |
 | `DFBG_VAULT_APPROLE_MOUNT` | `approle` | Vault AppRole auth mount path |
-| `DFBG_VAULT_JWT_ROLE` | - | Vault JWT auth role; required when `DFBG_VAULT_AUTH_METHOD=jwt` |
-| `DFBG_VAULT_JWT_FILE` | - | File holding the JWT; required for JWT and read at every login |
-| `DFBG_VAULT_JWT_MOUNT` | `jwt` | Vault JWT auth mount path |
 
 ## Recovery
 

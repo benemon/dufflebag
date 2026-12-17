@@ -32,16 +32,12 @@ const (
 	vaultAppRoleRoleIDEnv       = "DFBG_VAULT_APPROLE_ROLE_ID"
 	vaultAppRoleSecretIDFileEnv = "DFBG_VAULT_APPROLE_SECRET_ID_FILE"
 	vaultAppRoleMountEnv        = "DFBG_VAULT_APPROLE_MOUNT"
-	vaultJWTRoleEnv             = "DFBG_VAULT_JWT_ROLE"
-	vaultJWTFileEnv             = "DFBG_VAULT_JWT_FILE"
-	vaultJWTMountEnv            = "DFBG_VAULT_JWT_MOUNT"
 
 	defaultTransitMount             = "transit"
 	defaultTransitKey               = "dufflebag"
 	defaultVaultKubernetesMount     = "kubernetes"
 	defaultVaultKubernetesTokenPath = "/var/run/secrets/kubernetes.io/serviceaccount/token"
 	defaultVaultAppRoleMount        = "approle"
-	defaultVaultJWTMount            = "jwt"
 )
 
 type vaultAuthConfiguration struct {
@@ -186,28 +182,8 @@ func vaultAuthConfigurationFromEnvironment() (vaultAuthConfiguration, error) {
 			appRoleID:           roleID,
 			appRoleSecretIDFile: secretIDFile,
 		}, nil
-	case "jwt":
-		role := os.Getenv(vaultJWTRoleEnv)
-		if role == "" {
-			return vaultAuthConfiguration{}, fmt.Errorf("%s is required when %s=jwt", vaultJWTRoleEnv, vaultAuthMethodEnv)
-		}
-		tokenPath := os.Getenv(vaultJWTFileEnv)
-		if tokenPath == "" {
-			return vaultAuthConfiguration{}, fmt.Errorf("%s is required when %s=jwt", vaultJWTFileEnv, vaultAuthMethodEnv)
-		}
-		mount := os.Getenv(vaultJWTMountEnv)
-		if mount == "" {
-			mount = defaultVaultJWTMount
-		}
-		return vaultAuthConfiguration{
-			method:        method,
-			authNamespace: os.Getenv(vaultAuthNamespaceEnv),
-			role:          role,
-			mount:         mount,
-			tokenPath:     tokenPath,
-		}, nil
 	default:
-		return vaultAuthConfiguration{}, fmt.Errorf("%s: unknown Vault auth method %q (valid methods: token, kubernetes, approle, jwt)", vaultAuthMethodEnv, method)
+		return vaultAuthConfiguration{}, fmt.Errorf("%s: unknown Vault auth method %q (valid methods: token, kubernetes, approle)", vaultAuthMethodEnv, method)
 	}
 }
 
@@ -235,31 +211,9 @@ func login(ctx context.Context, client *vault.Client, config vaultAuthConfigurat
 			return nil, err
 		}
 		return client.Auth().Login(ctx, auth)
-	case "jwt":
-		return client.Auth().Login(ctx, jwtAuth{role: config.role, mount: config.mount, tokenPath: config.tokenPath})
 	default:
 		return nil, fmt.Errorf("unsupported auth method %q", config.method)
 	}
-}
-
-// jwtAuth logs in to Vault's JWT auth method. The Vault SDK ships no helper
-// package for it.
-type jwtAuth struct {
-	role      string
-	mount     string
-	tokenPath string
-}
-
-// Login reads the token file on every call because the platform rotates it.
-func (a jwtAuth) Login(ctx context.Context, client *vault.Client) (*vault.Secret, error) {
-	token, err := os.ReadFile(a.tokenPath)
-	if err != nil {
-		return nil, fmt.Errorf("read JWT: %w", err)
-	}
-	return client.Logical().WriteWithContext(ctx, "auth/"+a.mount+"/login", map[string]any{
-		"role": a.role,
-		"jwt":  strings.TrimSpace(string(token)),
-	})
 }
 
 func renewToken(ctx context.Context, loginClient, operatingClient *vault.Client, config vaultAuthConfiguration, secret *vault.Secret) {

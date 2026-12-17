@@ -12,7 +12,7 @@ Once the instance serves, continue with [Bootstrap](./bootstrap.md).
 
 ## Quick start
 
-Three ways to a serving instance, from most to least self-contained.
+Four ways to a serving instance, from most to least self-contained.
 
 ### Kubernetes (Helm)
 
@@ -68,6 +68,37 @@ profile off: the PostgreSQL and Ceph images start as root and drop privileges
 themselves, which the default profile permits with a documented capability
 set. The Ceph image is pulled with `Always`. Its version tags move when the
 image is rebuilt, and a node's cached copy must not trail them.
+
+### Nomad
+
+The job spec in
+[`deploy/nomad/`](https://github.com/benemon/dufflebag/tree/main/deploy/nomad)
+runs one dufflebag replica with the Podman driver. You provide the PostgreSQL
+database, the S3 bucket and Vault. It needs:
+
+- The [Podman task driver](https://developer.hashicorp.com/nomad/plugins/drivers/podman)
+  on the client nodes. Nomad does not include it.
+- A Nomad cluster
+  [integrated with Vault](https://developer.hashicorp.com/nomad/docs/secure/workload-identity/vault)
+  through workload identity.
+- A Vault role for the job, named `dufflebag` by default. Its policy allows
+  `update` on `transit/encrypt/dufflebag`, `transit/decrypt/dufflebag` and
+  `transit/rewrap/dufflebag`. Set `token_period` on the role and leave
+  `token_max_ttl` unset, so that Nomad can keep renewing the token.
+- The Nomad variable `nomad/jobs/dufflebag` with the items `database_url`,
+  `s3_access_key`, `s3_secret_key`, `tls_cert`, `tls_key` and `vault_ca`.
+
+```sh
+nomad job run \
+  -var vault_addr=https://vault.example.com:8200 \
+  -var object_storage_endpoint=https://s3.example.com \
+  -var object_storage_bucket=dufflebag \
+  deploy/nomad/dufflebag.nomad.hcl
+```
+
+Nomad gets the Vault token and renews it while the job runs. If the token is
+revoked, Nomad replaces the allocation, and the instance is unavailable until
+the new one starts. The job serves HTTPS on port 8443 of the node it runs on.
 
 ### Docker or Podman
 
