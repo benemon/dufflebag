@@ -380,6 +380,157 @@ path "transit/keys/dufflebag" { capabilities = ["read"] }
 	})
 }
 
+// The claims are the ones Nomad signs into a workload identity:
+// https://developer.hashicorp.com/nomad/docs/concepts/workload-identity
+func TestTransitJWTAuth(t *testing.T) {
+	ctx := context.Background()
+	const rootToken = "dufflebag-integration-root"
+	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+		ContainerRequest: testcontainers.ContainerRequest{
+			Image:        "hashicorp/vault:2.0.3",
+			ExposedPorts: []string{"8200/tcp"},
+			Env: map[string]string{
+				"VAULT_DEV_ROOT_TOKEN_ID":  rootToken,
+				"VAULT_DEV_LISTEN_ADDRESS": "0.0.0.0:8200",
+			},
+			WaitingFor: wait.ForHTTP("/v1/sys/health").WithPort("8200/tcp").WithStartupTimeout(time.Minute),
+		},
+		Started: true,
+	})
+	if err != nil {
+		t.Fatalf("start Vault: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := container.Terminate(context.Background()); err != nil {
+			t.Errorf("terminate Vault: %v", err)
+		}
+	})
+	port, err := container.MappedPort(ctx, "8200/tcp")
+	if err != nil {
+		t.Fatalf("Vault mapped port: %v", err)
+	}
+	address := fmt.Sprintf("http://127.0.0.1:%s", port.Port())
+	client, err := vault.NewClient(&vault.Config{Address: address, HttpClient: vault.DefaultConfig().HttpClient})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.SetToken(rootToken)
+
+	signingKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate signing key: %v", err)
+	}
+	publicKey, err := x509.MarshalPKIXPublicKey(&signingKey.PublicKey)
+	if err != nil {
+		t.Fatalf("marshal public key: %v", err)
+	}
+	if err := client.Sys().EnableAuthWithOptions("nomad-workloads", &vault.EnableAuthOptions{Type: "jwt"}); err != nil {
+		t.Fatalf("enable JWT auth: %v", err)
+	}
+	if _, err := client.Logical().Write("auth/nomad-workloads/config", map[string]any{
+		"jwt_validation_pubkeys": []string{string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: publicKey}))},
+	}); err != nil {
+		t.Fatalf("configure JWT auth: %v", err)
+	}
+	if err := client.Sys().Mount("transit", &vault.MountInput{Type: "transit"}); err != nil {
+		t.Fatalf("enable transit: %v", err)
+	}
+	if _, err := client.Logical().Write("transit/keys/dufflebag", nil); err != nil {
+		t.Fatalf("create transit key: %v", err)
+	}
+	if err := client.Sys().PutPolicy("dufflebag-transit", `
+path "transit/encrypt/dufflebag" { capabilities = ["update"] }
+path "transit/decrypt/dufflebag" { capabilities = ["update"] }
+`); err != nil {
+		t.Fatalf("create transit policy: %v", err)
+	}
+	if _, err := client.Logical().Write("auth/nomad-workloads/role/dufflebag", map[string]any{
+		"role_type":       "jwt",
+		"bound_audiences": []string{"vault.io"},
+		"bound_claims":    map[string]any{"nomad_job_id": "dufflebag"},
+		"user_claim":      "nomad_job_id",
+		"token_policies":  []string{"dufflebag-transit"},
+		"token_ttl":       "10s",
+		"token_max_ttl":   "30s",
+	}); err != nil {
+		t.Fatalf("create JWT role: %v", err)
+	}
+
+	newProvider := func(t *testing.T, key *rsa.PrivateKey, jobID string) (*transitProvider, error) {
+		t.Helper()
+		now := time.Now()
+		signed, err := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
+			"sub":             "global:default:" + jobID + ":dufflebag:dufflebag:vault",
+			"aud":             "vault.io",
+			"iat":             now.Unix(),
+			"nbf":             now.Unix(),
+			"exp":             now.Add(5 * time.Minute).Unix(),
+			"nomad_namespace": "default",
+			"nomad_job_id":    jobID,
+			"nomad_task":      "dufflebag",
+		}).SignedString(key)
+		if err != nil {
+			t.Fatalf("sign workload identity: %v", err)
+		}
+		tokenPath := t.TempDir() + "/vault.jwt"
+		if err := os.WriteFile(tokenPath, []byte(signed), 0o600); err != nil {
+			t.Fatalf("write workload identity: %v", err)
+		}
+		configureFakeVaultEnvironment(t, address)
+		t.Setenv(vaultAuthMethodEnv, "jwt")
+		t.Setenv(vaultJWTRoleEnv, "dufflebag")
+		t.Setenv(vaultJWTMountEnv, "nomad-workloads")
+		t.Setenv(vaultJWTFileEnv, tokenPath)
+		providerCtx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		provider, err := transitFromEnvironment(providerCtx)
+		if err != nil {
+			return nil, err
+		}
+		return provider.(*transitProvider), nil
+	}
+
+	t.Run("wrong signing key is refused", func(t *testing.T) {
+		wrongKey, err := rsa.GenerateKey(rand.Reader, 2048)
+		if err != nil {
+			t.Fatalf("generate wrong signing key: %v", err)
+		}
+		if _, err := newProvider(t, wrongKey, "dufflebag"); err == nil {
+			t.Fatal("Vault accepted an identity signed by an unconfigured key")
+		}
+	})
+
+	t.Run("another job is refused", func(t *testing.T) {
+		if _, err := newProvider(t, signingKey, "another-job"); err == nil {
+			t.Fatal("Vault accepted the identity of a job the role does not bind")
+		}
+	})
+
+	t.Run("round trip and re-login after maximum token lifetime", func(t *testing.T) {
+		provider, err := newProvider(t, signingKey, "dufflebag")
+		if err != nil {
+			t.Fatalf("construct provider: %v", err)
+		}
+		plaintext := []byte("wrapped through a workload identity")
+		wrapped, keyVersion, err := provider.Wrap(ctx, plaintext)
+		if err != nil {
+			t.Fatalf("Wrap: %v", err)
+		}
+		firstAccessor := tokenAccessor(t, provider.client)
+		time.Sleep(40 * time.Second)
+		unwrapped, err := provider.Unwrap(ctx, wrapped, keyVersion)
+		if err != nil {
+			t.Fatalf("Unwrap after renewal boundary: %v", err)
+		}
+		if string(unwrapped) != string(plaintext) {
+			t.Fatalf("Unwrap = %q, want %q", unwrapped, plaintext)
+		}
+		if accessor := tokenAccessor(t, provider.client); accessor == firstAccessor {
+			t.Fatalf("token accessor remained %q past max TTL; want a re-login", accessor)
+		}
+	})
+}
+
 func tokenAccessor(t *testing.T, client *vault.Client) string {
 	t.Helper()
 	secret, err := client.Auth().Token().LookupSelf()

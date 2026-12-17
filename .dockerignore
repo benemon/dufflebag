@@ -1,6 +1,5 @@
-.git
-.demo
-.schema-compat
+.*
+docs-site/node_modules
 web/node_modules
 web/coverage
 e2e/terraform/.work.*

@@ -112,11 +112,17 @@ they drift. The snapshot's diff in the release PR is the review.
 git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z
 ```
 
-The Helm chart follows the release rather than leading it, because the chart
-cannot reference an image tag that does not exist yet: after the release run
-is green, set `appVersion` in `deploy/helm/dufflebag/Chart.yaml` and
-`dufflebag.image.tag` in its `values.yaml` to the new tag, regenerate the
-golden render with `HELM_UPDATE_GOLDEN=1 make helm-lint`, and merge. The
-Pages workflow republishes the chart from `main`. Label that PR `chart-bump`:
+The Helm chart and the Nomad job spec follow the release rather than leading
+it, because neither can reference an image tag that does not exist yet. After
+the release run is green:
+
+1. Set the new tag in `appVersion` in `deploy/helm/dufflebag/Chart.yaml`,
+   `dufflebag.image.tag` in its `values.yaml`, and the `image` default in
+   `deploy/nomad/dufflebag.nomad.hcl`.
+2. Regenerate the golden render with `HELM_UPDATE_GOLDEN=1 make helm-lint`.
+3. Run `make nomad-lint`.
+4. Merge.
+
+The Pages workflow republishes the chart from `main`. Label that PR `chart-bump`:
 it merges after the tag, and `.github/release.yml` keeps it out of the next
 release's generated notes.

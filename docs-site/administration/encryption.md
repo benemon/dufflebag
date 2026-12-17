@@ -86,8 +86,8 @@ their TTL. Audit HMAC correlation becomes specific to each key version.
 Multi-replica peers adopt the new versions at their next heartbeat.
 
 The [deployment guide](../components/encryption.md#encryption-at-rest-optional-decided-at-first-boot)
-contains the command sequences, seal-out recovery procedure, and
-Kubernetes-native Vault authentication mode.
+contains the command sequences, the seal-out recovery procedure and the Vault
+authentication methods.
 
 ## Where to go next
 

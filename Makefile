@@ -446,9 +446,27 @@ helm-lint: ## Lint and verify the self-contained Helm chart
 		deploy/helm/assert-rendered.sh || status=1; \
 		exit $$status
 
+.PHONY: nomad-lint
+# The unroutable address keeps validation offline: the CLI falls back to
+# checking the spec itself when it cannot reach an agent.
+nomad-lint: ## Check the Nomad job spec and that it deploys the chart's release
+	nomad fmt -check deploy/nomad/dufflebag.nomad.hcl
+	NOMAD_ADDR=http://127.0.0.1:1 nomad job validate \
+		-var vault_addr=https://vault.example.com:8200 \
+		-var object_storage_endpoint=https://s3.example.com \
+		-var object_storage_bucket=dufflebag \
+		deploy/nomad/dufflebag.nomad.hcl
+	@tag=$$(sed -n 's/^appVersion: *//p' deploy/helm/dufflebag/Chart.yaml); \
+		grep -qF "dufflebag:$$tag\"" deploy/nomad/dufflebag.nomad.hcl || \
+		{ echo "deploy/nomad/dufflebag.nomad.hcl does not deploy $$tag, the chart's appVersion"; exit 1; }
+
 .PHONY: test-helm-kind
 test-helm-kind: ## Install the encrypted self-contained Helm stack on KIND
 	deploy/helm/test-helm-kind.sh
+
+.PHONY: test-nomad
+test-nomad: ## Run the shipped Nomad job spec against a disposable Nomad node and Vault
+	e2e/nomad/test-nomad.sh
 
 .PHONY: test-packer
 # This direct invocation is LOCAL ONLY: it requires the lab CA, provisioned

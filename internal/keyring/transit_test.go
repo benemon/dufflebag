@@ -101,6 +101,8 @@ func TestVaultAuthSelector(t *testing.T) {
 		role             string
 		appRoleID        string
 		appRoleSecretID  string
+		jwtRole          string
+		jwtFile          string
 		authNamespace    string
 		wantMethod       string
 		wantMount        string
@@ -124,10 +126,20 @@ func TestVaultAuthSelector(t *testing.T) {
 			wantMethod:      "approle",
 			wantMount:       "approle",
 		},
+		{name: "jwt requires role", method: "jwt", wantErrorStrings: []string{vaultJWTRoleEnv}},
+		{name: "jwt requires token file", method: "jwt", jwtRole: "dufflebag", wantErrorStrings: []string{vaultJWTFileEnv}},
+		{
+			name:       "jwt mount defaults to jwt",
+			method:     "jwt",
+			jwtRole:    "dufflebag",
+			jwtFile:    "/secrets/vault.jwt",
+			wantMethod: "jwt",
+			wantMount:  "jwt",
+		},
 		{
 			name:             "unknown lists valid methods",
 			method:           "ldap",
-			wantErrorStrings: []string{"valid methods: token, kubernetes, approle"},
+			wantErrorStrings: []string{"valid methods: token, kubernetes, approle, jwt"},
 		},
 		{
 			name:             "token refuses auth namespace",
@@ -143,6 +155,9 @@ func TestVaultAuthSelector(t *testing.T) {
 			t.Setenv(vaultAppRoleRoleIDEnv, test.appRoleID)
 			t.Setenv(vaultAppRoleSecretIDFileEnv, test.appRoleSecretID)
 			t.Setenv(vaultAppRoleMountEnv, "")
+			t.Setenv(vaultJWTRoleEnv, test.jwtRole)
+			t.Setenv(vaultJWTFileEnv, test.jwtFile)
+			t.Setenv(vaultJWTMountEnv, "")
 			t.Setenv(vaultAuthNamespaceEnv, test.authNamespace)
 			config, err := vaultAuthConfigurationFromEnvironment()
 			if len(test.wantErrorStrings) != 0 {
@@ -305,6 +320,9 @@ func configureFakeVaultEnvironment(t *testing.T, address string) {
 	t.Setenv(vaultAppRoleRoleIDEnv, "")
 	t.Setenv(vaultAppRoleSecretIDFileEnv, "")
 	t.Setenv(vaultAppRoleMountEnv, "")
+	t.Setenv(vaultJWTRoleEnv, "")
+	t.Setenv(vaultJWTFileEnv, "")
+	t.Setenv(vaultJWTMountEnv, "")
 }
 
 func requestAtPath(t *testing.T, requests []recordedVaultRequest, path string) recordedVaultRequest {
@@ -409,6 +427,65 @@ func TestTransitKubernetesSplitNamespaces(t *testing.T) {
 	}
 	if wrap.token != "token-1" {
 		t.Fatalf("transit token = %q, want token-1", wrap.token)
+	}
+}
+
+func TestTransitJWTReloginReadsRotatedToken(t *testing.T) {
+	fake := &fakeTransitVault{shortFirstLease: true}
+	server := httptest.NewServer(fake)
+	t.Cleanup(server.Close)
+	configureFakeVaultEnvironment(t, server.URL)
+
+	tokenPath := t.TempDir() + "/vault.jwt"
+	if err := os.WriteFile(tokenPath, []byte("first-jwt\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(vaultTransitNamespaceEnv, "operating-ns")
+	t.Setenv(vaultAuthMethodEnv, "jwt")
+	t.Setenv(vaultAuthNamespaceEnv, "auth-ns")
+	t.Setenv(vaultJWTRoleEnv, "dufflebag")
+	t.Setenv(vaultJWTFileEnv, tokenPath)
+	t.Setenv(vaultJWTMountEnv, "nomad-workloads")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	provider, err := transitFromEnvironment(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tokenPath, []byte("rotated-jwt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, _, err := provider.Wrap(ctx, []byte("plaintext")); err != nil {
+			t.Fatal(err)
+		}
+		requests := fake.snapshot()
+		if wrap := requests[len(requests)-1]; wrap.token == "token-2" {
+			if wrap.namespace != "operating-ns" {
+				t.Fatalf("transit namespace = %q, want operating-ns", wrap.namespace)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no transit request used token-2; requests = %#v", requests)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	var sent []any
+	for _, request := range fake.snapshot() {
+		if request.path != "/v1/auth/nomad-workloads/login" {
+			continue
+		}
+		if request.namespace != "auth-ns" || request.body["role"] != "dufflebag" {
+			t.Fatalf("login request = %#v", request)
+		}
+		sent = append(sent, request.body["jwt"])
+	}
+	if len(sent) != 2 || sent[0] != "first-jwt" || sent[1] != "rotated-jwt" {
+		t.Fatalf("login JWTs = %v, want [first-jwt rotated-jwt]", sent)
 	}
 }
 
