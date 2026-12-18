@@ -449,23 +449,28 @@ helm-lint: ## Lint and verify the self-contained Helm chart
 .PHONY: nomad-lint
 # The unroutable address keeps validation offline: the CLI falls back to
 # checking the spec itself when it cannot reach an agent.
-nomad-lint: ## Check the Nomad job spec and that it deploys the chart's release
-	nomad fmt -check deploy/nomad/dufflebag.nomad.hcl
+nomad-lint: ## Check the Nomad job specs and that they deploy the chart's release
+	nomad fmt -check deploy/nomad
 	NOMAD_ADDR=http://127.0.0.1:1 nomad job validate \
 		-var vault_addr=https://vault.example.com:8200 \
 		-var object_storage_endpoint=https://s3.example.com \
 		-var object_storage_bucket=dufflebag \
 		deploy/nomad/dufflebag.nomad.hcl
+	NOMAD_ADDR=http://127.0.0.1:1 nomad job validate \
+		-var vault_addr=https://vault.example.com:8200 \
+		deploy/nomad/dufflebag-demo.nomad.hcl
 	@tag=$$(sed -n 's/^appVersion: *//p' deploy/helm/dufflebag/Chart.yaml); \
-		grep -qF "dufflebag:$$tag\"" deploy/nomad/dufflebag.nomad.hcl || \
-		{ echo "deploy/nomad/dufflebag.nomad.hcl does not deploy $$tag, the chart's appVersion"; exit 1; }
+		for spec in deploy/nomad/*.nomad.hcl; do \
+			grep -qF "dufflebag:$$tag\"" "$$spec" || \
+			{ echo "$$spec does not deploy $$tag, the chart's appVersion"; exit 1; }; \
+		done
 
 .PHONY: test-helm-kind
 test-helm-kind: ## Install the encrypted self-contained Helm stack on KIND
 	deploy/helm/test-helm-kind.sh
 
 .PHONY: test-nomad
-test-nomad: ## Run the shipped Nomad job spec against a disposable Nomad node and Vault
+test-nomad: ## Run the shipped Nomad job specs against a disposable Nomad node and Vault
 	e2e/nomad/test-nomad.sh
 
 .PHONY: test-packer
