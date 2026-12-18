@@ -116,8 +116,9 @@ the bucket. It has the same needs as the other job, with these differences:
 - The Nomad variable is `nomad/jobs/dufflebag-demo`, with the items
   `database_password`, `s3_access_key`, `s3_secret_key`, `tls_cert`, `tls_key`
   and `vault_ca`. Choose the password and the S3 keys yourself. The job creates
-  the accounts with them on first start, and changing them later has no effect
-  on the existing accounts.
+  the accounts with them on first start. Do not change them afterwards: the
+  accounts keep the original values, and dufflebag cannot connect with the new
+  ones.
 - Nomad 1.10 or later, for the
   [dynamic host volume](https://developer.hashicorp.com/nomad/docs/architecture/storage/host-volumes)
   that holds the data.
@@ -131,10 +132,14 @@ nomad job run \
   deploy/nomad/dufflebag-demo.nomad.hcl
 ```
 
-Nomad chooses a node for the volume, and the job always runs there. To choose
-the node yourself, add a `constraint` block to the volume file. The data
+Nomad chooses a node for the volume. The job always runs on that node. To
+choose the node yourself, add a `constraint` block to the volume file. The data
 remains when the job stops, until you delete the volume. If PostgreSQL stops,
 Nomad replaces the whole allocation.
+
+If the first start is interrupted before the job serves, PostgreSQL can be left
+without the `dufflebag` role. Stop the job, delete and recreate the volume, and
+run the job again.
 
 The job serves on port 8443. Set `-var port` to use another.
 

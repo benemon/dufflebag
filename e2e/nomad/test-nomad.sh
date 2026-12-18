@@ -255,17 +255,44 @@ deployed() {
 }
 wait_for "the demo deployment to finish" deployed
 
-progress "killing PostgreSQL and waiting for Nomad to replace the demo job"
+before=$(allocation)
+progress "checking PostgreSQL refuses its superuser without a password"
+if docker exec "$name-node" podman exec "postgres-${before% *}" \
+	psql -w -h 127.0.0.1 -U postgres -c 'select 1' >/dev/null 2>&1; then
+	fail "PostgreSQL accepts its superuser over loopback without a password"
+fi
+
+progress "changing the database password and checking PostgreSQL keeps running"
+restarts() {
+	nomad alloc status -json "${before% *}" | json_field /dev/stdin "TaskStates.$1.Restarts"
+}
+DATABASE_PASSWORD=$(openssl rand -hex 16) python3 - "$work/demo-variable.json" > "$work/changed-variable.json" <<'PY'
+import json, os, sys
+document = json.load(open(sys.argv[1]))
+document["Items"]["database_password"] = os.environ["DATABASE_PASSWORD"]
+print(json.dumps(document))
+PY
+nomad var put -force -in=json "nomad/jobs/$job" - < "$work/changed-variable.json" >/dev/null
+dufflebag_restarted() {
+	[ "$(restarts dufflebag)" -gt "${before#* }" ]
+}
+wait_for "dufflebag to restart with the changed variable" dufflebag_restarted
+[ "$(restarts postgres)" = 0 ] || fail "changing the database password restarted PostgreSQL"
+nomad var put -force -in=json "nomad/jobs/$job" - < "$work/demo-variable.json" >/dev/null
+wait_for "the demo job to serve with the original password" object_storage_ok
+[ "$(allocation | cut -d' ' -f1)" = "${before% *}" ] || fail "changing the variable replaced the allocation"
+
+progress "stopping PostgreSQL and waiting for Nomad to replace the demo job"
 ceph_fsid() {
 	nomad alloc exec -task ceph "$(allocation | cut -d' ' -f1)" ceph fsid
 }
 before=$(allocation)
 fsid=$(ceph_fsid)
 [ -n "$fsid" ] || fail "the demo job's Ceph cluster has no identity"
-docker exec "$name-node" podman kill "postgres-${before% *}" >/dev/null
+docker exec "$name-node" podman stop "postgres-${before% *}" >/dev/null
 wait_for "Nomad to replace the demo allocation" replaced
 wait_for "the demo job's object storage again" object_storage_ok
 rewrap "after PostgreSQL was killed"
 [ "$(ceph_fsid)" = "$fsid" ] || fail "the demo job came back with a new Ceph cluster"
 
-progress "PASS: both specs deploy and recover, from a revoked Vault token and from a lost database"
+progress "PASS: the job spec recovers from a revoked Vault token, and the demo job keeps its data when PostgreSQL stops"

@@ -92,13 +92,16 @@ job "dufflebag-demo" {
       }
 
       env {
-        POSTGRES_DB = "dufflebag"
-        PGDATA      = "/data/postgres"
+        POSTGRES_DB          = "dufflebag"
+        POSTGRES_INITDB_ARGS = "--auth-host=scram-sha-256"
+        PGDATA               = "/data/postgres"
       }
 
+      # PostgreSQL reads the password only when it creates the data directory.
       template {
         destination = "secrets/env"
         env         = true
+        change_mode = "noop"
         data        = <<-EOF
         {{ with nomadVar "nomad/jobs/dufflebag-demo" }}POSTGRES_PASSWORD={{ .database_password.Value | toJSON }}{{ end }}
         EOF
@@ -110,6 +113,7 @@ job "dufflebag-demo" {
         psql -v ON_ERROR_STOP=1 -U postgres -d dufflebag -v password="$POSTGRES_PASSWORD" <<'SQL'
         CREATE ROLE dufflebag LOGIN PASSWORD :'password' NOSUPERUSER NOBYPASSRLS;
         ALTER DATABASE dufflebag OWNER TO dufflebag;
+        ALTER ROLE postgres PASSWORD NULL;
         SQL
         EOF
       }
